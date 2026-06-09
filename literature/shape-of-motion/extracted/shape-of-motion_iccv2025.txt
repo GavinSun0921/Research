@@ -1,0 +1,1321 @@
+
+
+===== PAGE 1 =====
+
+Shape of Motion: 4D Reconstruction from a Single Video
+Qianqian Wang1,2∗, Vickie Ye1∗, Hang Gao1∗, Weijia Zeng3∗,
+Jake Austin1, Zhengqi Li4, Angjoo Kanazawa1
+1UC Berkeley 2Google DeepMind 3UC San Diego 4Adobe Research
+Figure 1. Shape of Motion. Our method enables joint long-range 3D tracking and novel view synthesis from a monocular video of
+a complex dynamic scene. We render moving elements at a fixed viewpoint across time and visualize estimated 3D motion as colorful
+trajectories. These trajectories reveal distinct geometric patterns, which leads to the term “Shape of Motion”.
+Abstract
+Monocular dynamic reconstruction is a challenging and
+long-standing vision problem due to the highly ill-posed na-
+ture of the task. Existing approaches depend on templates,
+are effective only in quasi-static scenes, or fail to model 3D
+motion explicitly. We introduce a method for reconstruct-
+ing generic dynamic scenes, featuring explicit, persistent
+3D motion trajectories in the world coordinate frame, from
+casually captured monocular videos. We tackle the problem
+with two key insights: First, we exploit the low-dimensional
+structure of 3D motion by representing scene motion with
+a compact set of SE(3) motion bases. Each point’s mo-
+tion is expressed as a linear combination of these bases,
+facilitating soft decomposition of the scene into multiple
+rigidly-moving groups. Second, we take advantage of off-
+the-shelf data-driven priors such as monocular depth maps
+and long-range 2D tracks, and devise a method to effec-
+tively consolidate these noisy supervisory signals, resulting
+in a globally consistent representation of the dynamic scene.
+Experiments show that our method achieves state-of-the-art
+performance for both long-range 3D/2D motion estimation
+and novel view synthesis on dynamic scenes. Project Page:
+https://shape-of-motion.github.io/
+∗Equal contribution
+1. Introduction
+Reconstructing the persistent geometry and their 3D motion
+across a video is crucial for understanding and interacting
+with the underlying physical world. While recent years have
+seen impressive progress in modeling static 3D scenes [45,
+69], recovering the geometry and motion of complex dy-
+namic 3D scenes, especially from a single video, remains
+an open challenge. A number of prior dynamic reconstruc-
+tion and novel view synthesis approaches have attempted
+to tackle this problem. However, most methods rely on
+synchronized multi-view videos [9, 23, 23, 67, 108] or ad-
+ditional LIDAR/depth sensors [29, 63, 77, 98, 106]. Re-
+cent monocular approaches can operate on regular dynamic
+videos, but they typically model 3D scene motion as short-
+range scene flow between consecutive times [24, 57, 58]
+or deformation fields that map between canonical and view
+space [74, 75, 119], failing to capture 3D motion trajecto-
+ries persistent over a video.
+The longstanding challenge for general in-the-wild
+videos lies in the poorly constrained nature of the 4D recon-
+struction problem. In this work, we tackle this challenge
+with two key insights. The first is that, while the image
+space dynamics can be complex and discontinuous, the un-
+derlying 3D motion is a composition of continuous simple
+rigid motions. Our second insight is that data-driven priors
+provide complementary, though noisy cues, that aggregate
+This ICCV paper is the Open Access version, provided by the Computer Vision Foundation.
+Except for this watermark, it is identical to the accepted version;
+the final published version of the proceedings is available on IEEE Xplore.
+9660
+
+
+===== PAGE 2 =====
+
+well into a globally coherent representation of the 3D scene
+geometry and motion.
+Motivated by these two insights, we represent the dy-
+namic scene as a set of persistent 3D Gaussians, and rep-
+resent their motion across the video in terms of a compact
+set of shared SE(3) motion bases. Unlike traditional scene
+flow, which computes 3D correspondences between consec-
+utive frames, our representation recovers a persistent 3D tra-
+jectory over the whole video, enabling long-range 3D track-
+ing across the entire video. As the 3D trajectories produced
+by our method capture the geometric patterns that trace each
+point’s movement through 3D space and time as shown in
+Figure 1, we refer to our approach as “Shape of Motion”.
+We show how to fit our explicit scene representation to a
+general video in-the-wild, by fusing together complemen-
+tary cues from two main sources: monocular depth esti-
+mates per-frame, and 2D track estimates across frames. We
+conduct extensive evaluations on both synthetic and real-
+world dynamic video datasets, and show that our proposed
+approach significantly outperforms prior methods in both
+long-range 2D/3D tracking and novel view synthesis.
+In summary, our key contributions are: (1) A 4D scene
+representation enabling both real-time novel view synthe-
+sis and globally consistent 3D tracking for any point at any
+time. (2) An optimization framework that fuses learned mo-
+tion and geometry priors into a unified 4D representation
+from a single, casually captured monocular video.
+2. Related Work
+Correspondences and Tracking. While monocular 3D
+long range tracking remains largely unexplored, numer-
+ous approaches track in 2D image space, typically using
+optical flow for point correspondences. This involves es-
+timating dense motion fields between image pairs [4, 7,
+8, 18, 32, 35, 35, 39, 41–43, 66, 79, 87, 93, 94, 112].
+Sparse keypoint matching methods can enable long trajec-
+tory generation [2, 14, 61, 64, 81], but these methods are
+primarily intended for sparse 3D reconstruction. Long-
+range 2D trajectory estimation for arbitrary points has been
+explored in earlier works, which relied on hand-crafted
+priors to generate motion trajectories [3, 80, 83, 84, 88,
+99]. Recently, there has been a resurgence of interest in
+this problem, with several works showcasing impressive
+long-range 2D tracking results on challenging, in-the-wild
+videos. These approaches employ either test-time optimiza-
+tion where models consolidate noisy short-range motion es-
+timates into long-term correspondences [70, 90, 101], or
+data-driven strategies [16, 17, 30, 44], where neural net-
+works learn long-term correspondence estimates from syn-
+thetic data [15, 126]. While these methods effectively track
+any 2D point throughout a video, they lack the knowledge
+of underlying 3D scene geometry and motions.
+To model 3D scene motion, recent work in monocu-
+lar settings has explored self-supervised learning and test-
+time optimization [37, 57, 58, 114–116]. More recent ap-
+proaches estimate 3D trajectories in general scenes in a
+feedforward manner [50, 72, 110], but the predicted motion
+remains in the frame space, entangling object and camera
+motion. In contrast, our method recovers persistent, long-
+range 3D trajectories in the world coordinate space.
+Dynamic Reconstruction and View Synthesis. Our work
+also relates to dynamic 3D scene reconstruction and novel
+view synthesis. In non-rigid reconstruction, early methods
+often required RGB-D sensors [5, 19, 40, 71, 127] or strong
+hand-crafted priors [52, 78, 82]. A family of works [6, 13,
+73] apply low-rank assumptions to the underlying motion
+model. Recent work has demonstrated progress toward gen-
+eral dynamic reconstruction either by integrating monocular
+depth priors [49, 56, 60, 68, 124, 125], or directly learning
+to perform dynamic reconstruction [65, 102, 103, 123] from
+data. However, these methods do not perform long-range
+3D tracking, and do not focus on novel view synthesis.
+Neural Radiance Fields (NeRF) [69] and Gaussian Splat-
+ting [46] have shown strong performance in novel view
+synthesis. For dynamic scenes, many methods [1, 9,
+10, 23, 23, 55, 59, 89, 92, 100] still require simulta-
+neous multi-view video observations or predefined tem-
+plates [38, 54, 107]. Template-free monocular approaches
+model dynamic scenes with different types of represen-
+tations such as video depth maps [122], time-dependent
+NeRFs [20, 57, 58, 74–76, 97, 109], and dynamic 3D Gaus-
+sians [21, 108, 119, 120]. Although significant progress has
+been made, as DyCheck [25] pointed out, many approaches
+focus on scenarios with camera teleportation [51, 119] or
+quasi-static scenes [74, 75], which are effectively multi-
+view and do not represent real-world monocular videos. In
+this work, we focus on casually-captured monocular videos,
+a more practical and challenging setup. Recent and concur-
+rent efforts [12, 53, 62, 91, 104] have also investigated sim-
+ilar settings, using strong off-the-shelf data-driven priors.
+3. Method
+Our method takes as input a sequence of T video frames
+{It ∈ RH×W ×3} of a dynamic scene, the camera intrinsics
+Kt ∈ R3×3, and world-to-camera extrinsics Et ∈ SE(3) of
+each input frame It. From these inputs, we aim to recover
+the geometry of the entire dynamic scene and the full-length
+3D motion trajectory of every point in the scene. Unlike
+most prior dynamic NeRFs methods [25, 56, 58, 97, 109]
+which render the scene contents through volumetric ray
+casting and represent the motion implicitly at fixed 3D loca-
+tions, we model the dense scene elements as a set of canoni-
+cal 3D Gaussians, that translate and rotate over entire video
+as persistent motion trajectories. We adopt explicit point-
+based representation because it simultaneously allows for
+both (1) high-fidelity rendering in real-time and (2) full-
+9661
+
+
+===== PAGE 3 =====
+
+Figure 2. System Overview. Given a single RGB video sequence with known camera poses, monocular depth maps and 2D tracks
+computed from off-the-shelf models [16, 118] as input, we optimize a dynamic scene representation as a set of persistent 3D Gaussians that
+translate and rotate over time. To capture the low-dimensional nature of scene motion, we model the motion with a set of compact SE(3)
+motion bases shared across all scene elements. Each 3D Gaussian’s motion is represented as a linear combination of these motion bases,
+weighted by motion coefficients specific to each Gaussian. We supervise our scene representation (canonical 3D Gaussians, per-Gaussian
+motion coefficients, and global motion bases) by comparing the rendered outputs (RGB, depths and 2D tracks) with the corresponding
+input signals. This results in a globally coherent dynamic 3D scene representation in the world coordinate with long-range 3D trajectories.
+length 3D tracking of any surface point from any input time.
+Optimizing an explicit representation of dynamic 3D
+Gaussians from a single video is severely ill-posed — at
+each point in time, the moving subjects in the scene are
+observed from only a single viewpoint. In order to over-
+come this ambiguity, we make two insights: First, while
+the projected 2D dynamics might be complex in the video,
+the underlying 3D motion in the scene is low-dimensional,
+and composed of simpler units of rigid motion. Second,
+powerful data-driven priors, namely monocular depth es-
+timates and long-range 2D tracks, provide complementary
+but noisy signals of the underlying 3D scene. We propose a
+system that fuses these noisy estimates together into a glob-
+ally coherent representation of both the scene geometry and
+motion. We show a schematic of our pipeline in Figure 2.
+3.1. Preliminaries: 3D Gaussian Splatting
+We represent the appearance and geometry of a dynamic
+scene with a global set of 3D Gaussians, an explicit and
+expressive differentiable scene representation [45] for ef-
+ficient optimization and rendering. We define parameters
+of each 3D Gaussian in the canonical frame t0 as ⃗ g0 ≡
+(µ0, R0, s, o,c), where µ0 ∈ R3, R0 ∈ SO(3) are the 3D
+mean and orientation in the canonical frame, and s ∈ R3
+the scale, o ∈ R the opacity, and c ∈ R3 the color. Σ0
+is the canonical frame covariance matrix. These properties
+are persistent and shared across time. To render a set of 3D
+Gaussians from a camera with world-to-camera extrinsics
+E and intrinsics K, the projections of the 3D Gaussians in
+the image plane are obtained by 2D Gaussians parameter-
+ized as µ′
+0 ∈ R2 and Σ′
+0 ∈ R2×2 via affine approximation
+µ′
+0(K, E) = Π(KEµ0) ∈ R2,
+Σ′
+0(K, E) = JKEΣ0J⊤
+KE ∈ R2×2, (1)
+where Π is perspective projection, and JKE is the Jacobian
+of perspective projection with K and E at the point µ0. The
+2D Gaussians can then be efficiently rasterized into RGB
+image and depth map via alpha compositing as
+ˆI(p) =
+X
+i∈H(p)
+Tiαici, ˆD(p) =
+X
+i∈H(p)
+Tiαidi, (2)
+where αi = oi · exp
+
+− 1
+2 (p − µ′
+0)T Σ′
+0 (p − µ′
+0)
+
+, and
+Ti = Qi−1
+j=1(1 − αj). H(p) is the set of Gaussians that
+intersect the ray shoot from the pixel p. This process is
+fully differentiable, and enables direct optimization of the
+3D Gaussian parameters.
+3.2. Dynamic Scene Representation
+Scene Motion Parameterization. To model a dynamic
+3D scene, we keep track of N canonical 3D Gaussians
+and vary their positions and orientations over time with a
+9662
+
+
+===== PAGE 4 =====
+
+per frame rigid transformation. In particular, for a mov-
+ing 3D Gaussian at time t, its pose parameters (µt, Rt)
+are rigidly transformed from the canonical frame t0 to t via
+T0→t =
+R0→t t0→t
+
+∈ SE(3):
+µt = R0→tµ0 + t0→t, Rt = R0→tR0. (3)
+Rather than modeling the 3D motion trajectories indepen-
+dently for each Gaussian, we define a set of B ≪ N learn-
+able basis trajectories {T(b)
+0→t}B
+b=1 that are globally shared
+across all Gaussians [51]. The transformation T0→t at each
+time t is then computed by a weighted combination of this
+global set of basis trajectories through per-point basis coef-
+ficients w(b) via
+T0→t =
+BX
+b=0
+w(b) T(b)
+0→t, (4)
+where ∥w(b)∥ = 1. In our implementation, we parameter-
+ize T(b)
+0→t as 6D rotation [31] and translation, and perform
+the weighted combination separately on each with the same
+weight w(b). During optimization, we jointly learn the set
+of global motion bases and motion coefficients of each 3D
+Gaussian. These compact motion bases explicitly regular-
+ize the trajectories to be low-dimensional, encouraging the
+3D Gaussians that move similarly to each other to be repre-
+sented by similar motion coefficients.
+Rasterizing 3D Trajectories.Given this representation, we
+now describe how we obtain pixelwise 3D motion trajec-
+tory at any query frame It. we take a similar approach to
+Wang et al. [101] and rasterize the motion trajectories of
+3D Gaussians into query frame It. Namely, for a query
+camera at time t with intrinsics Kt and extrinsics Et, we
+perform rasterization to obtain a map w ˆXt→t′ ∈ RH×W ×3
+that contains the expected 3D world coordinates of the sur-
+face points corresponding to each pixel at target time t′
+w ˆXt→t′(p) =
+X
+i∈H(p)
+Tiαiµi,t′, (5)
+where H(p) is the set of Gaussians that intersect the pixelp
+at query time t. The 2D correspondence location at time t′
+for a given pixel p, ˆUt→t′(p), and the corresponding depth
+value at time t′, ˆDt→t′(p) can then be written as
+ˆUt→t′(p) = Π
+
+Kt′ c ˆXt→t′(p)
+
+, ˆDt→t′(p) =
+
+c ˆXt→t′(p)
+
+[3]
+,
+(6)
+where c ˆXt→t′(p) = Et′ w ˆXt→t′(p), Π is a perspective pro-
+jection operation, and (·)[3] is the third element of a vector.
+3.3. Optimization
+We prepare the following estimates using off-the-shelf
+methods in our optimization: 1) masks for the moving ob-
+jects for each frame {Mt}, which can be easily obtained
+using Track-Anything [48, 117] with a few user clicks, 2)
+monocular depth maps {Dt} computed using state-of-the-
+art relative depth estimation method such as Depth Any-
+thing [118] and 3) long-range 2D tracks {Ut→t′} for fore-
+ground pixels from state-of-the-art point tracking method
+TAPIR [16]. We align the relative depth maps with the met-
+ric depth maps by computing a per-frame global scale and
+shift and use them for our optimization, as we found rela-
+tive depth maps tend to contain finer details. We treat the
+lifted 2D tracks unprojected with the aligned depth maps
+as noisy initial 3D track observations {Xt} for the moving
+objects. For the static part of the scene, we model them
+using standard static 3D Gaussians and initialize their 3D
+locations by unprojecting them into the 3D space using the
+aligned depth maps. The static and dynamic Gaussians are
+jointly optimized and rasterized together to form an image.
+We describe the optimization process below.
+Initialization. We first select the canonical frame t0 to be
+the frame in which the most 3D tracks are visible, and ini-
+tialize the Gaussian means in the canonical frame µ0 as N
+randomly sampled 3D tracks locations from this set of ini-
+tial observations. We then perform k-means clustering on
+the vectorized velocities of the noisy 3D tracks from ev-
+ery frame {Xt}, and initialize the motion bases{T(b)
+0→t}B
+b=1
+from these B clusters of tracks. Specifically, for the set
+of trajectories {Xt}b belonging to cluster b, we initial-
+ize the basis transform T(b)
+0→τ using weighted Procrustes
+alignment between the point sets {X0}b and {Xτ }b for
+all τ = 0 , . . . , T, where the weights are computed using
+uncertainty and visibility scores from TAPIR predictions.
+We initialize w(b) of each Gaussian to decay exponentially
+with its distance from the center of cluster b in the canon-
+ical frame. We then optimize µ0, w(b), and set of basis
+functions {T(b)
+0→t}B
+b=1 to fit the observed 3D tracks with an
+ℓ1-loss under temporal smoothness constraints.
+Training. We supervise the dynamic Gaussians with two
+sets of losses. The first set comprise our reconstruction loss
+to match the per-frame pixelwise color, depth, and masks
+inputs. The second set enforce consistency of correspon-
+dences across time. Specifically, during each training step,
+we render the image ˆIt, depth ˆDt, and mask ˆMt from
+their corresponding training cameras (Kt, Et) according to
+Equation 2. We supervise these predictions with a recon-
+struction loss applied independently per-frame
+Lrecon = ∥ˆI−I∥1+λdepth∥ ˆD−D∥1+λmask∥ ˆM−M∥1. (7)
+The second set of losses supervises the motion of the
+Gaussians between frames. Specifically, we additionally
+render the 2D tracks ˆut→t′ and reprojected depths ˆDt→t′,
+for a pair of randomly sampled query time t and target time
+t′. We supervise these rendered correspondences with the
+9663
+
+
+===== PAGE 5 =====
+
+long-range 2D track estimates via
+Ltrack-2d = ∥Ut→t′ − ˆUt→t′∥1, (8)
+Ltrack-depth = ∥ˆdt→t′ − ˆD(Ut→t′)∥1. (9)
+Finally, we leverage physics motion prior by enforcing
+a distance-preserving loss between randomly sampled dy-
+namic Gaussians and their k-nearest neighbors. Let ˆXt and
+ˆXt′ denote the location of a Gaussian at time t and t′, and
+Ck( ˆXt) denote the set of k-nearest neighbors of ˆXt, we de-
+fine
+Lrigidity =
+
+
+
+dist( ˆXt, Ck( ˆXt)) − dist( ˆXt′, Ck( ˆXt′))
+
+
+
+2
+2
+,
+(10)
+where dist(·, ·) measures Euclidean distance.
+Implementation Details. For in-the-wild videos, multiple
+methods [60, 95] are available to estimate camera parame-
+ters; further details are provided in the supplement. During
+reconstruction, camera extrinsics are refined as learnable
+parameters, update via camera gradient function in gsplat
+[121] CUDA kernel. For evaluating our methods on public
+benchmark, we use the camera annotations that come with
+the datasets (e.g., from COLMAP [86] or simulation).
+We optimize our model using Adam Optimizer [47]. We
+perform 1000 iterations of optimization for the initializa-
+tion phase and 500 epochs for training phase, respectively.
+The number of SE(3) bases B is set to 10 for all of our
+experiments. We initialize 40k dynamic Gaussians for the
+dynamic part and 100k static Gaussians for the static part
+of the scene, respectively. We perform the same adaptive
+Gaussian controls for dynamic and static Gaussians as per
+3D-GS [46]. Training on a sequence of 300 frames of
+960 × 720 resolution takes about 2 hours to finish on an
+A100 GPU. Our rendering FPS is around 140 fps. We use
+the same set of hyper-parameters for all experiments.
+4. Experiment
+We evaluate our performance quantitatively and qualita-
+tively on a broad range of tasks: long range 3D point track-
+ing, long-range 2D point tracking, and novel view synthesis.
+We focus our evaluation on datasets that exhibit substantial
+scene motion. In particular, the iPhone dataset [25] fea-
+tures casual captures of real-world scenes that closely match
+our target scenarios. It provides comprehensive annota-
+tions, including simultaneous validation views, lidar depth,
+sparse 2D point correspondences across the entire video,
+and can be used to evaluate our performance on all three
+tasks. Given the challenge of obtaining precise 3D track an-
+notations for real data, we also evaluate performance using
+the scenes from the synthetic MOVi-F Kubric dataset [28].
+BACKPACK
+PAPER -WINDMILL
+SPIN
+Ours TAPIR + DA ∗ D-3DGS HyperNeRF
+Figure 3. 3D Track visualization on iPhone dataset. We ren-
+der novel views for each method and overlay their predicted 3D
+tracks on top of the rendered images. For clarity, we only display
+a segment of the trails spanning 50 frames for a specific set of grid
+query points. However, it is important to note that our method can
+generate dense, full-length 3D tracks. ∗Note that TAPIR + DA
+cannot produce novel view rendering, and we overlay their track-
+ing results with our rendering to make it easier to interpret.
+4.1. Task Specification
+Long-Range 3D Tracking. Our primary task is estimating
+3D scene motion for any pixel over the entire video. For this
+purpose, we extend the metrics for scene flow evaluation in-
+troduced in RAFT-3D [96] to evaluate long-range 3D track-
+ing. Specifically, we report the 3D end-point-error (EPE),
+which measures the Euclidean distance between the ground
+truth 3D tracks and predicted tracks at each target time
+step. In addition, we report the percentage of points that
+fall within a given threshold of the ground truth 3D location
+δ.05
+3D = 5cm and δ.10
+3D = 10cm in metric scale.
+Long-Range 2D Tracking. Our 3D motion representation
+can be easily projected onto image plane to get long-range
+2D tracks. Thus we also evaluate 2D tracking performance
+in terms of both position and occlusion accuracy. Follow-
+ing the metrics introduced in the TAP-Vid benchmark [15],
+we report the Average Jaccard (AJ), average position accu-
+racy (<δavg), and Occlusion Accuracy (OA).
+Novel View Synthesis. We measure our method’s novel
+view synthesis quality as a comprehensive assessment for
+geometry, appearance, and motion. We evaluate on the
+iPhone dataset [25] which provides validation views and
+report co-visibility masked image metrics [25]: mPSNR,
+mSSIM [105] and mLPIPS [26, 36]. Additionally, we eval-
+uate on NVIDIA dataset for more comparison.
+9664
+
+
+===== PAGE 6 =====
+
+Method 3D Tracking 2D Tracking View Synthesis
+EPE↓ δ.053D ↑ δ.103D ↑ AJ↑ <δavg↑ OA↑ PSNR↑ SSIM↑ LPIPS↓
+T-NeRF [25] - - - - - - 15.60 0.55 0.55
+HyperNeRF [75] 0.182 28.4 45.8 10.1 19.3 52.0 15.99 0.59 0.51
+DynIBaR [58] 0.252 11.4 24.6 5.4 8.7 37.7 13.41 0.48 0.55
+Deformable-3D-GS [119]0.151 33.4 55.3 14.0 20.9 63.9 11.92 0.49 0.66
+DynMF [51] 0.188 22.9 53.8 5.5 9.5 60.5 16.54 0.59 0.49
+CoTracker [44]+DA [118]0.202 34.3 57.9 24.1 33.9 73.0 - - -
+TAPIR [16]+DA [118] 0.114 38.1 63.2 27.8 41.5 67.4 - - -
+DELTA (world) [72] 0.159 32.5 55.3 24.7 34.1 68.9 - - -
+SpatialTracker (world) [110]0.125 37.7 63.9 24.9 36.9 73.5 - - -
+Ours 0.082 43.0 73.3 34.4 47.0 86.6 16.72 0.63 0.45
+Ours + 2DGS[33] 0.097 47.3 71.3 35.8 47.0 87.3 16.75 0.65 0.40
+Table 1. Evaluation on iPhone dataset . Our method achieves SOTA performance all tasks of 3D point tracking, 2D point tracking,
+and novel view synthesis. The baselines that perform best on 2D and 3D tracking (TAPIR [16]+DA [118], CoTracker [44]+DA [118],
+DELTA [72], SpatialTracker [110]) are unable to synthesize novel views of the scene, while the methods that perform best in novel view
+synthesis struggle with or fail to produce 2D and 3D tracks. Our method achieves a significant boost in all three tasks above baselines. We
+include training details about “Ours + 2DGS [33]” in the supplement.
+PAPER -WINDMILL
+SPIN
+TEDDY
+Train View GT Ours HyperNeRF TNeRF DynIBaR D-3DGS
+Figure 4. Qualitative comparison of novel view synthesis on iPhone dataset. The leftmost image in each row shows the training view
+at the same time step as the validation view. The regions highlighted in green indicate areas excluded from evaluation due to the lack of
+co-visibility between training and validation views. Please see the supplemental video for more qualitative results and comparisons.
+4.2. Baselines
+Our method represents dynamic 3D scene comprehensively
+with explicit long-range 3D scene motion estimation, which
+also allows for novel view synthesis. While no existing
+method achieves the exact same goals as ours, there are
+methods that focus on sub-tasks related to our problem,
+such as dynamic novel view synthesis, 2D tracking, or
+monocular depth estimation. We therefore adapt existing
+methods as our baselines which are introduced below.
+While dynamic novel view synthesis approaches focus
+primarily on the photometric reconstruction quality and do
+not explicitly output 3D point tracks, we can adapt some
+of their representations to derive 3D point tracks for our
+evaluation. For HyperNeRF [75], we compose the learned
+inverse mapping (from view space to canonical space) and
+a forward mapping solved via root-finding [11, 25] to pro-
+duce 3D tracks at query points. DynIBaR [58] produces
+9665
+
+
+===== PAGE 7 =====
+
+Input PCA
+Coef.
+Pred.
+Depth
+Input PCA
+Coef.
+Pred.
+Depth
+Figure 5. Visualization of motion coefficients after PCA and
+predicted depth maps on iPhone dataset. The motion coef-
+ficients encode information regarding rigid moving components.
+For instance, our motion coefficient PCA produces constant color
+for the block in the second example which exhibits rigid motion.
+short-range view-to-view scene flow, which we chain into
+long-range 3D tracks for our evaluation. Deformable-3D-
+GS (D-3DGS) [119] represents dynamic scenes using 3D
+Gaussians [45] in the canonical space and a deformation
+MLP network that deforms the canonical 3D Gaussians into
+each view, which naturally allows 3D motion computation.
+T-NeRF [25] models dynamic scenes using time as MLP
+input in addition to 3D locations, which does not provide
+a method for extracting 3D motion, and hence they are not
+considered for 2D/3D tracking evaluation. Finally, we im-
+plemented our own version of DynMF [51] with neural net-
+work motion bases. Implementation details are provided
+in the supplemental material. We evaluate the 3D tracks of
+these methods only on the iPhone dataset, because we found
+none can handle the Kubric scene motion.
+Alongside dynamic view synthesis baselines, we include
+3D tracking baselines. Specifically, we take state-of-the-art
+long-range 2D tracks from TAPIR [16] and CoTracker [44]
+and lift them into 3D scene motion using monocular depth
+maps produced by Depth Anything (DA) [118]. We com-
+pute the correct scale and shift for each relative depth map
+from Depth Anything to align them with the scene. The two
+resulting baselines are called “CoTracker [44] + DA [118]”
+and “TAPIR [16] + DA [118]”. Note that these baselines
+can only produce 3D tracks for visible regions, as the depth
+values for occluded points are unknown from such a 2.5D
+representation. In contrast, our global representation al-
+lows for modeling 3D motion through occlusions. In addi-
+tion, we include frame-space 3D tracking methods such as
+DELTA [72] and SpatialTracker [110], and transform their
+trajectories into world coordinates using annotated camera
+poses for evaluation.
+4.3. Evaluation on iPhone Dataset
+iPhone dataset [25] contains 14 sequences of 200-500
+frames featuring various types of challenging real world
+scene motion. All sequences are recorded using a handheld
+moving camera in a casual manner, with 7 of them addi-
+tionally featuring two synchronized static cameras with a
+large baseline for novel view synthesis evaluation. For 3D
+tracking evaluation, we generate the groundtruth 3D tracks
+by lifting the 2D keypoint annotations into 3D using lidar
+depth, and masking out points that are occluded or with in-
+valid lidar depth values. All experiments are conducted with
+the original instead of half resolution as in [25] given that
+our method can handle high-res video input. We also dis-
+card scenes SPACE-OUT and WHEEL due to camera and li-
+dar error. We find that the original camera annotations from
+ARKit is not accurate enough, and refine them using global
+bundle adjustment from COLMAP [85]. The refined poses
+are used for all methods.
+We report the quantitative comparison in Tab. 1 which
+shows that our method outperforms all baselines on all tasks
+by a substantial margin. For tracking, we observe signif-
+icant improvements over naive baselines that combine 2D
+tracks with depth maps, especially “TAPIR+DA”, which
+also serves as input to our system, highlighting the effec-
+tiveness of our consolidation process. The improvement
+stems from three factors: 1) a low-dimensional SE(3) mo-
+tion representation, which allows inferring occluded motion
+via nearby visible regions; 2) 3D regularizations, such as
+low acceleration constraints that promote coherent trajecto-
+ries; 3) the consolidation of all pairwise tracks into a sin-
+gle 4D representation with persistent 3D geometry, which
+serves as a structural prior to correct noisy 2D tracks. Our
+method also achieves the best novel view synthesis quality
+across dynamic NeRF and 3D-GS-based baselines.
+Fig. 3 shows qualitative comparison of the 3D tracking
+results. We render the novel views and plot the predicted
+3D tracks of the given query points onto the novel views.
+Since “TAPIR + DA” cannot perform novel view synthesis,
+we overlay their track predictions onto our renderings to aid
+interpretation. D-3DGS [119] and HyperNeRF [75] fail to
+capture the significant scene motion in PAPER -WINDMILL
+and SPIN , resulting in structure degradation and blurry ren-
+dering. “TAPIR + DA” can track large motions, but their
+3D tracks tend to be noisy and erroneous. In contrast, our
+method not only generates high-quality novel views but also
+the most smooth and accurate 3D tracks. Fig. 4 provides ad-
+ditional novel view synthesis comparison on the validation
+views. In Fig. 5, we visualize the rendering of the first three
+components of PCA decomposition for the motion coeffi-
+cients, which correlates well with the rigid groups of the
+moving objects.
+4.4. Evaluation on Kubric Dataset
+Method EPE↓ δ.05
+3D ↑ δ.10
+3D ↑
+CoTracker [44]+DA [118] 0.19 34.4 56.5
+TAPIR [16]+DA [118] 0.20 34.0 56.2
+Ours 0.16 39.8 62.2
+Table 2. 3D Tracking evaluation on Kubric dataset.
+The Kubric MOVi-F dataset contains short 24-frame videos
+9666
+
+
+===== PAGE 8 =====
+
+of scenes of 10-20 objects, rendered with linear camera
+movement and motion blur. Multiple rigid objects are
+tossed onto the scene, at a speed that far exceeds the speed
+of the moving camera, making it a similar capture scenario
+to in-the-wild capture scenarios. It provides dense com-
+prehensive annotations, including ground truth depth maps,
+camera parameters, segmentation masks, and point corre-
+spondences that are dense across time. We use 30 scenes
+from the MOVi-F validation set to evaluate the accuracy of
+our long-range 3D point tracks for all points in time.
+We demonstrate our method on the synthetic
+Kubric MOVi-F dataset in long-range 3D point track-
+ing across time. Of the above baselines, only “Co-
+Tracker [44]+DA [118]” and “TAPIR [44]+DA [118]”
+yield 3D tracks for these scenes. For all baselines, we
+provide the ground truth camera intrinsics and extrinsics,
+and monocular depth estimates that have been aligned to
+the ground truth depth map. We obtain point tracks for all
+non-background pixels for each method.
+We report our quantitative 3D point tracking metrics in
+Table 2, and find that across all metrics, our method outper-
+forms the baselines. Please see the supplement for figures of
+the optimized motion coefficients, which coherently group
+moving objects.
+4.5. Evaluation on NVIDIA Dataset
+We conduct experiments on seven scenes from the NVIDIA
+dataset [122], following the evaluation protocol of Dynamic
+Gaussian Marbles [91], which evaluates the task from a sin-
+gle static camera instead of interleaving different camera as
+discussed in [25]. We adopt the same image resolution,
+camera parameters and depths maps as input. Please see
+the supplement for more details. For each scene, we com-
+pute covisibility masks between each evaluation view and
+the training view at each time step to exclude unobservable
+regions during evaluation. Results are reported in Tab. 3.
+Method Balloon1 Balloon2 Jumping TruckPSNR↑SSIM↑LPIPS↓PSNR↑SSIM↑LPIPS↓PSNR↑SSIM↑LPIPS↓PSNR↑SSIM↑LPIPS↓
+DGM [91]23.830.810.06623.62 0.81 0.08820.020.73 0.13427.31 0.86 0.055Ours 23.900.790.05823.91 0.83 0.07420.080.69 0.15127.65 0.88 0.048
+Method Playground Umbrella Skating MeanPSNR↑SSIM↑LPIPS↓PSNR↑SSIM↑LPIPS↓PSNR↑SSIM↑LPIPS↓PSNR↑SSIM↑LPIPS↓
+DGM [91]16.680.600.17724.99 0.70 0.08327.79 0.90 0.05223.46 0.77 0.093Ours 16.870.550.16823.27 0.57 0.16727.91 0.92 0.04723.37 0.75 0.102
+Table 3. Evaluation on NVIDIA dataset. Our method is compa-
+rable with Dynamic Gaussian Marbles (DGM) [91].
+4.6. Ablation studies
+We ablate various components of our method on the iPhone
+dataset in 3D tracking in Tab. 4. We first validate our
+choices of motion representation, namely the SE(3) mo-
+tion bases parameterization, with three ablations: 1) “Per-
+Gaussian Transl.”: replacing our motion representation
+with naive per-Gaussian translational motion trajectories,
+Methods SE(3)Motion Basis 2D tracks InitializationEPE↓ δ.053D↑ δ.103D↑
+Ours (Full) ✓ ✓ ✓ ✓ 0.08243.0 73.3Transl. Bases ✓ ✓ ✓ 0.093 42.3 69.9Per-GaussianSE(3) ✓ ✓ ✓ 0.08343.6 70.2Per-Gaussian Transl. ✓ ✓ 0.087 41.2 69.2NoSE(3)Init. ✓ ✓ ✓ 0.111 39.3 65.7No 2D Tracks ✓ ✓ 0.141 30.4 57.8
+Table 4. Ablation Studies on iPhone dataset.
+2) “Per-Gaussian SE(3)”: replacing our motion represen-
+tation with naive per-Gaussian SE(3) motion trajectories,
+and 2) “Transl. Bases”: keeping the motion bases represen-
+tation but only using translational bases instead of SE(3).
+We find that SE(3) bases significantly improve 3D tracking
+over both translational bases and per-Gaussian translational
+motion. It also outperforms per-Gaussian SE(3) in overall
+accuracy and offers noticeably better visual quality, as the
+latter exhibits significantly more popping and jitter artifacts.
+Next, we ablate our training strategies including initial-
+ization and supervision signal. We conduct an ablation of
+“No SE(3) Init.”, where instead of performing our initial
+SE(3) fitting stage, we initialize the translational part of
+the motion bases with randomly selected noisy 3D tracks
+formed by directly lifting input 2D tracks using depth maps
+into 3D, and the rotation part as identity. We find that
+skipping this initialization noticeably hurts performance.
+Lastly, we remove the 2D track supervision entirely (“No
+2D Tracks”) and find it to lead to significant drop in perfor-
+mance, which verifies the importance of the 2D track super-
+vision for 3D tracking.
+5. Discussion
+Limitations. Like most prior monocular view synthesis
+methods, it still requires per-scene test-time optimization,
+hindering streamable applications. Recent feed-forward
+methods for joint reconstruction and tracking [22, 111, 113]
+offer a promising alternative, showing encouraging progress
+toward overcoming this limitation. Our method relies on
+off-the-shelf predictions for camera poses, geometry, and
+motion, which may degrade in textureless regions or under
+large motions. However, it also naturally benefits from ad-
+vances in these components. Finally, it also requires user
+input to mask moving objects. Recent advances in moving
+object segmentation [27, 34] offer promising directions be-
+yond our current manual solution and could be integrated
+into our pipeline.
+Conclusion. We introduce a method for joint long-range
+3D tracking and novel view synthesis from monocular
+video, representing dynamic elements via global 3D Gaus-
+sians with time-varying translations and rotations. Motion
+trajectories are regularized using low-dimensional rigid mo-
+tion bases. By consolidating noisy observations into glob-
+ally consistent scene estimates, our approach outperforms
+state-of-the-art methods in 2D/3D tracking and novel view
+synthesis across synthetic and real benchmarks.
+9667
+
+
+===== PAGE 9 =====
+
+Acknowledgement. We thank Ruilong Li, Noah Snavely,
+Brent Yi and Aleksander Holynski for helpful discussion.
+We are in memory of our beloved cat Sriracha, who will al-
+ways be missed and loved. This project is supported in part
+by DARPA No. HR001123C0021. and IARPA DOI/IBC
+No. 140D0423C0035. The views and conclusions con-
+tained herein are those of the authors and do not represent
+the official policies or endorsements of these institutions.
+References
+[1] Aayush Bansal, Minh V o, Yaser Sheikh, Deva Ramanan,
+and Srinivasa Narasimhan. 4d visualization of dynamic
+events from unconstrained multi-view videos. In Proceed-
+ings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition, 2020. 2
+[2] Herbert Bay, Tinne Tuytelaars, and Luc Van Gool. Surf:
+Speeded up robust features. In European Conference on
+Computer Vision, 2006. 2
+[3] Stanley T Birchfield and Shrinivas J Pundlik. Joint tracking
+of features and edges. In 2008 IEEE Conference on Com-
+puter Vision and Pattern Recognition. IEEE, 2008. 2
+[4] Michael J Black and Padmanabhan Anandan. A framework
+for the robust estimation of optical flow. In 1993 (4th) In-
+ternational Conference on Computer Vision, 1993. 2
+[5] Aljaz Bozic, Michael Zollh ¨ofer, Christian Theobalt, and
+Matthias Nießner. Deepdeform: Learning non-rigid rgb-d
+reconstruction with semi-supervised data. 2020 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), 2019. 2
+[6] C. Bregler, A. Hertzmann, and H. Biermann. Recovering
+non-rigid 3d shape from image streams. In Proceedings
+IEEE Conference on Computer Vision and Pattern Recog-
+nition. CVPR 2000 (Cat. No.PR00662), 2000. 2
+[7] Thomas Brox, Andr ´es Bruhn, Nils Papenberg, and Joachim
+Weickert. High accuracy optical flow estimation based on a
+theory for warping. In European Conference on Computer
+Vision, 2004. 2
+[8] Thomas Brox, Christoph Bregler, and Jitendra Malik. Large
+displacement optical flow. 2009 IEEE Conference on Com-
+puter Vision and Pattern Recognition, 2009. 2
+[9] Michael Broxton, John Flynn, Ryan Overbeck, Daniel Er-
+ickson, Peter Hedman, Matthew Duvall, Jason Dourgarian,
+Jay Busch, Matt Whalen, and Paul Debevec. Immersive
+light field video with a layered mesh representation. ACM
+Transactions on Graphics (TOG), 39(4), 2020. 1, 2
+[10] Ang Cao and Justin Johnson. Hexplane: A fast representa-
+tion for dynamic scenes. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition ,
+2023. 2
+[11] Xu Chen, Yufeng Zheng, Michael J Black, Otmar Hilliges,
+and Andreas Geiger. Snarf: Differentiable forward skinning
+for animating non-rigid neural implicit shapes. In Proceed-
+ings of the IEEE/CVF International Conference on Com-
+puter Vision, 2021. 6
+[12] Wen-Hsuan Chu, Lei Ke, and Katerina Fragkiadaki.
+Dreamscene4d: Dynamic multi-object scene generation
+from monocular videos. NeurIPS, 2024. 2
+[13] Yuchao Dai, Hongdong Li, and Mingyi He. A simple prior-
+free method for non-rigid structure-from-motion factoriza-
+tion. Int. J. Comput. Vision, 107(2), 2014. 2
+[14] Daniel DeTone, Tomasz Malisiewicz, and Andrew Rabi-
+novich. Superpoint: Self-supervised interest point detec-
+tion and description. 2018 IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition Workshops (CVPRW),
+2017. 2
+[15] Carl Doersch, Ankush Gupta, Larisa Markeeva, Adri `a Re-
+casens, Lucas Smaira, Yusuf Aytar, Jo˜ao Carreira, Andrew
+Zisserman, and Yi Yang. Tap-vid: A benchmark for track-
+ing any point in a video. Advances in Neural Information
+Processing Systems, 2022. 2, 5
+[16] Carl Doersch, Yi Yang, Mel Vecerik, Dilara Gokay, Ankush
+Gupta, Yusuf Aytar, Joao Carreira, and Andrew Zisserman.
+Tapir: Tracking any point with per-frame initialization and
+temporal refinement. In Proceedings of the IEEE/CVF In-
+ternational Conference on Computer Vision, 2023. 2, 3, 4,
+6, 7
+[17] Carl Doersch, Pauline Luc, Yi Yang, Dilara Gokay, Skanda
+Koppula, Ankush Gupta, Joseph Heyward, Ignacio Rocco,
+Ross Goroshin, Joao Carreira, et al. Bootstap: Bootstrapped
+training for tracking-any-point. In Proceedings of the Asian
+Conference on Computer Vision, 2024. 2
+[18] Alexey Dosovitskiy, Philipp Fischer, Eddy Ilg, Philip
+H¨ausser, Caner Hazirbas, Vladimir Golkov, Patrick
+van der Smagt, Daniel Cremers, and Thomas Brox.
+Flownet: Learning optical flow with convolutional net-
+works. 2015 IEEE International Conference on Computer
+Vision (ICCV), 2015. 2
+[19] Mingsong Dou, S. Khamis, Yu.G. Degtyarev, Philip L.
+Davidson, S. Fanello, Adarsh Kowdle, Sergio Orts,
+Christoph Rhemann, David Kim, Jonathan Taylor, Push-
+meet Kohli, Vladimir Tankovich, and Shahram Izadi. Fu-
+sion4d. ACM Transactions on Graphics (TOG), 35, 2016.
+2
+[20] Yilun Du, Yinan Zhang, Hong-Xing Yu, Joshua B Tenen-
+baum, and Jiajun Wu. Neural radiance flow for 4d view
+synthesis and video processing. In 2021 IEEE/CVF In-
+ternational Conference on Computer Vision (ICCV). IEEE
+Computer Society, 2021. 2
+[21] Yuanxing Duan, Fangyin Wei, Qiyu Dai, Yuhang He, Wen-
+zheng Chen, and Baoquan Chen. 4d-rotor gaussian splat-
+ting: towards efficient novel view synthesis for dynamic
+scenes. In ACM SIGGRAPH 2024 Conference Papers ,
+2024. 2
+[22] Haiwen Feng, Junyi Zhang, Qianqian Wang, Yufei Ye,
+Pengcheng Yu, Michael J Black, Trevor Darrell, and
+Angjoo Kanazawa. St4rtrack: Simultaneous 4d recon-
+struction and tracking in the world. arXiv preprint
+arXiv:2504.13152, 2025. 8
+[23] Sara Fridovich-Keil, Giacomo Meanti, Frederik Rahbæk
+Warburg, Benjamin Recht, and Angjoo Kanazawa. K-
+planes: Explicit radiance fields in space, time, and appear-
+ance. In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition, 2023. 1, 2
+9668
+
+
+===== PAGE 10 =====
+
+[24] Chen Gao, Ayush Saraf, Johannes Kopf, and Jia-Bin
+Huang. Dynamic view synthesis from dynamic monocular
+video. In Proceedings of the IEEE International Confer-
+ence on Computer Vision, 2021. 1
+[25] Hang Gao, Ruilong Li, Shubham Tulsiani, Bryan Russell,
+and Angjoo Kanazawa. Dynamic novel-view synthesis: A
+reality check. In NeurIPS, 2022. 2, 5, 6, 7, 8
+[26] Leon A Gatys, Alexander S Ecker, Matthias Bethge, Aaron
+Hertzmann, and Eli Shechtman. Controlling perceptual fac-
+tors in neural style transfer. InProceedings of the IEEE con-
+ference on computer vision and pattern recognition , 2017.
+5
+[27] Lily Goli, Sara Sabour, Mark Matthews, Marcus Brubaker,
+Dmitry Lagun, Alec Jacobson, David J Fleet, Saurabh Sax-
+ena, and Andrea Tagliasacchi. Romo: Robust motion seg-
+mentation improves structure from motion. arXiv preprint
+arXiv:2411.18650, 2024. 8
+[28] Klaus Greff, Francois Belletti, Lucas Beyer, Carl Doer-
+sch, Yilun Du, Daniel Duckworth, David J Fleet, Dan
+Gnanapragasam, Florian Golemo, Charles Herrmann, et al.
+Kubric: A scalable dataset generator. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2022. 5
+[29] Xiuye Gu, Yijie Wang, Chongruo Wu, Yong Jae Lee, and
+Panqu Wang. Hplflownet: Hierarchical permutohedral lat-
+tice flownet for scene flow estimation on large-scale point
+clouds. 2019 IEEE/CVF Conference on Computer Vision
+and Pattern Recognition (CVPR), 2019. 1
+[30] Adam W Harley, Zhaoyuan Fang, and Katerina Fragki-
+adaki. Particle video revisited: Tracking through occlusions
+using point trajectories. In European Conference on Com-
+puter Vision, 2022. 2
+[31] Thorsten Hempel, Ahmed A Abdelrahman, and Ayoub Al-
+Hamadi. 6d rotation representation for unconstrained head
+pose estimation. In 2022 IEEE International Conference on
+Image Processing (ICIP), 2022. 4
+[32] Berthold K. P. Horn and Brian G. Schunck. Determining
+optical flow. In Other Conferences, 1981. 2
+[33] Binbin Huang, Zehao Yu, Anpei Chen, Andreas Geiger, and
+Shenghua Gao. 2d gaussian splatting for geometrically ac-
+curate radiance fields. In SIGGRAPH 2024 Conference Pa-
+pers. Association for Computing Machinery, 2024. 6
+[34] Nan Huang, Wenzhao Zheng, Chenfeng Xu, Kurt Keutzer,
+Shanghang Zhang, Angjoo Kanazawa, and Qianqian Wang.
+Segment any motion in videos. In Proceedings of the Com-
+puter Vision and Pattern Recognition Conference (CVPR),
+2025. 8
+[35] Zhaoyang Huang, Xiaoyu Shi, Chao Zhang, Qiang Wang,
+Ka Chun Cheung, Hongwei Qin, Jifeng Dai, and Hong-
+sheng Li. Flowformer: A transformer architecture for op-
+tical flow. In European Conference on Computer Vision .
+Springer, 2022. 2
+[36] Minyoung Huh, Richard Zhang, Jun-Yan Zhu, Sylvain
+Paris, and Aaron Hertzmann. Transforming and project-
+ing images into class-conditional generative networks. In
+Computer Vision–ECCV 2020: 16th European Conference,
+Glasgow, UK, August 23–28, 2020, Proceedings, Part II 16,
+2020. 5
+[37] Junhwa Hur and Stefan Roth. Self-supervised monocu-
+lar scene flow estimation. 2020 IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR), 2020. 2
+[38] Mustafa Is ¸ık, Martin R ¨unz, Markos Georgopoulos, Taras
+Khakhulin, Jonathan Starck, Lourdes Agapito, and
+Matthias Nießner. Humanrf: High-fidelity neural radiance
+fields for humans in motion. ACM Transactions on Graph-
+ics (TOG), 2023. 2
+[39] Eddy Ilg, Nikolaus Mayer, Tonmoy Saikia, Margret Keu-
+per, Alexey Dosovitskiy, and Thomas Brox. Flownet 2.0:
+Evolution of optical flow estimation with deep networks.
+In Proceedings of the IEEE conference on computer vision
+and pattern recognition, 2017. 2
+[40] Matthias Innmann, Michael Zollh ¨ofer, Matthias Nießner,
+Christian Theobalt, and Marc Stamminger. V olumedeform:
+Real-time volumetric non-rigid reconstruction. In Euro-
+pean Conference on Computer Vision, 2016. 2
+[41] Joel Janai, Fatma Guney, Anurag Ranjan, Michael Black,
+and Andreas Geiger. Unsupervised learning of multi-frame
+optical flow with occlusions. In Proceedings of the Euro-
+pean conference on computer vision (ECCV), 2018. 2
+[42] Shihao Jiang, Dylan Campbell, Yao Lu, Hongdong Li,
+and Richard Hartley. Learning to estimate hidden motions
+with global motion aggregation. In Proceedings of the
+IEEE/CVF International Conference on Computer Vision ,
+2021.
+[43] Shihao Jiang, Yao Lu, Hongdong Li, and Richard Hartley.
+Learning optical flow from a few matches. In Proceedings
+of the IEEE/CVF conference on computer vision and pat-
+tern recognition, 2021. 2
+[44] Nikita Karaev, Ignacio Rocco, Benjamin Graham, Natalia
+Neverova, Andrea Vedaldi, and Christian Rupprecht. Co-
+tracker: It is better to track together. In European confer-
+ence on computer vision, 2024. 2, 6, 7, 8
+[45] Bernhard Kerbl, Georgios Kopanas, Thomas Leimk ¨uhler,
+and George Drettakis. 3d gaussian splatting for real-time
+radiance field rendering. ACM Transactions on Graphics,
+2023. 1, 3, 7
+[46] Bernhard Kerbl, Georgios Kopanas, Thomas Leimk ¨uhler,
+and George Drettakis. 3d gaussian splatting for real-time
+radiance field rendering. ACM Transactions on Graphics,
+2023. 2, 5
+[47] Diederik P Kingma, J Adam Ba, and J Adam. A method
+for stochastic optimization. arxiv 2014. arXiv preprint
+arXiv:1412.6980, 2020. 5
+[48] Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi
+Mao, Chloe Rolland, Laura Gustafson, Tete Xiao, Spencer
+Whitehead, Alexander C. Berg, Wan-Yen Lo, Piotr Doll´ar,
+and Ross B. Girshick. Segment anything. 2023 IEEE/CVF
+International Conference on Computer Vision (ICCV) ,
+2023. 4
+[49] Johannes Kopf, Xuejian Rong, and Jia-Bin Huang. Ro-
+bust consistent video depth estimation. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2021. 2
+[50] Skanda Koppula, Ignacio Rocco, Yi Yang, Joe Heyward,
+Joao Carreira, Andrew Zisserman, Gabriel Brostow, and
+9669
+
+
+===== PAGE 11 =====
+
+Carl Doersch. Tapvid-3d: A benchmark for tracking any
+point in 3d. Advances in Neural Information Processing
+Systems, 2024. 2
+[51] Agelos Kratimenos, Jiahui Lei, and Kostas Daniilidis.
+Dynmf: Neural motion factorization for real-time dynamic
+view synthesis with 3d gaussian splatting. ECCV, 2024. 2,
+4, 6, 7
+[52] Suryansh Kumar, Yuchao Dai, and Hongdong Li. Monoc-
+ular dense 3d reconstruction of a complex dynamic scene
+from two perspective frames. 2017 IEEE International
+Conference on Computer Vision (ICCV), 2017. 2
+[53] Jiahui Lei, Yijia Weng, Adam W Harley, Leonidas Guibas,
+and Kostas Daniilidis. Mosca: Dynamic gaussian fusion
+from casual videos via 4d motion scaffolds. In Proceed-
+ings of the Computer Vision and Pattern Recognition Con-
+ference, 2025. 2
+[54] Ruilong Li, Julian Tanke, Minh V o, Michael Zollh ¨ofer,
+J¨urgen Gall, Angjoo Kanazawa, and Christoph Lassner.
+Tava: Template-free animatable volumetric actors. In Eu-
+ropean Conference on Computer Vision, 2022. 2
+[55] Tianye Li, Mira Slavcheva, Michael Zollhoefer, Simon
+Green, Christoph Lassner, Changil Kim, Tanner Schmidt,
+Steven Lovegrove, Michael Goesele, Richard Newcombe,
+et al. Neural 3d video synthesis from multi-view video. In
+Proceedings of the IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition, 2022. 2
+[56] Zhengqi Li, Tali Dekel, Forrester Cole, Richard Tucker,
+Noah Snavely, Ce Liu, and William T Freeman. Learning
+the depths of moving people by watching frozen people. In
+Proceedings of the IEEE/CVF conference on computer vi-
+sion and pattern recognition, 2019. 2
+[57] Zhengqi Li, Simon Niklaus, Noah Snavely, and Oliver
+Wang. Neural scene flow fields for space-time view syn-
+thesis of dynamic scenes. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition ,
+2021. 1, 2
+[58] Zhengqi Li, Qianqian Wang, Forrester Cole, Richard
+Tucker, and Noah Snavely. Dynibar: Neural dynamic
+image-based rendering. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition ,
+2023. 1, 2, 6
+[59] Zhan Li, Zhang Chen, Zhong Li, and Yi Xu. Spacetime
+gaussian feature splatting for real-time dynamic view syn-
+thesis. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, 2024. 2
+[60] Zhengqi Li, Richard Tucker, Forrester Cole, Qianqian
+Wang, Linyi Jin, Vickie Ye, Angjoo Kanazawa, Aleksander
+Holynski, and Noah Snavely. Megasam: Accurate, fast and
+robust structure and motion from casual dynamic videos. In
+Proceedings of the Computer Vision and Pattern Recogni-
+tion Conference, 2025. 2, 5
+[61] Ce Liu, Jenny Yuen, and Antonio Torralba. Sift flow: Dense
+correspondence across scenes and its applications. IEEE
+Transactions on Pattern Analysis and Machine Intelligence,
+2011. 2
+[62] Qingming Liu, Yuan Liu, Jiepeng Wang, Xianqiang Lv,
+Peng Wang, Wenping Wang, and Junhui Hou. Modgs: Dy-
+namic gaussian splatting from causually-captured monocu-
+lar videos. ICLR, 2025. 2
+[63] Xingyu Liu, Charles R Qi, and Leonidas J Guibas.
+Flownet3d: Learning scene flow in 3d point clouds. In Pro-
+ceedings of the IEEE/CVF conference on computer vision
+and pattern recognition, 2019. 1
+[64] David G. Lowe. Distinctive image features from scale-
+invariant keypoints. International Journal of Computer Vi-
+sion, 2004. 2
+[65] Jiahao Lu, Tianyu Huang, Peng Li, Zhiyang Dou, Cheng
+Lin, Zhiming Cui, Zhen Dong, Sai-Kit Yeung, Wenping
+Wang, and Yuan Liu. Align3r: Aligned monocular depth
+estimation for dynamic videos. In Proceedings of the Com-
+puter Vision and Pattern Recognition Conference, 2025. 2
+[66] Bruce D. Lucas and Takeo Kanade. An iterative image
+registration technique with an application to stereo vision.
+In International Joint Conference on Artificial Intelligence,
+1981. 2
+[67] Jonathon Luiten, Georgios Kopanas, Bastian Leibe, and
+Deva Ramanan. Dynamic 3d gaussians: Tracking by per-
+sistent dynamic view synthesis. In 2024 International Con-
+ference on 3D Vision (3DV), 2024. 1
+[68] Xuan Luo, Jia-Bin Huang, Richard Szeliski, Kevin Matzen,
+and Johannes Kopf. Consistent video depth estimation.
+ACM Transactions on Graphics (ToG), 39(4), 2020. 2
+[69] Ben Mildenhall, Pratul P. Srinivasan, Matthew Tancik,
+Jonathan T. Barron, Ravi Ramamoorthi, and Ren Ng. Nerf:
+Representing scenes as neural radiance fields for view syn-
+thesis. In ECCV, 2020. 1, 2
+[70] Michal Neoral, Jon ´aˇs ˇSer´ych, and Ji ˇr´ı Matas. Mft: Long-
+term tracking of every pixel. In Proceedings of the
+IEEE/CVF Winter Conference on Applications of Computer
+Vision (WACV), 2024. 2
+[71] Richard A. Newcombe, Dieter Fox, and Steven M. Seitz.
+Dynamicfusion: Reconstruction and tracking of non-rigid
+scenes in real-time. 2015 IEEE Conference on Computer
+Vision and Pattern Recognition (CVPR), 2015. 2
+[72] Tuan Duc Ngo, Peiye Zhuang, Chuang Gan, Evange-
+los Kalogerakis, Sergey Tulyakov, Hsin-Ying Lee, and
+Chaoyang Wang. Delta: Dense efficient long-range 3d
+tracking for any video. In ICLR, 2025. 2, 6, 7
+[73] David Novotny, Nikhila Ravi, Benjamin Graham, Natalia
+Neverova, and Andrea Vedaldi. C3dpo: Canonical 3d pose
+networks for non-rigid structure from motion. In ICCV,
+2019. 2
+[74] Keunhong Park, Utkarsh Sinha, Jonathan T Barron, Sofien
+Bouaziz, Dan B Goldman, Steven M Seitz, and Ricardo
+Martin-Brualla. Nerfies: Deformable neural radiance fields.
+In Proceedings of the IEEE/CVF International Conference
+on Computer Vision, 2021. 1, 2
+[75] Keunhong Park, Utkarsh Sinha, Peter Hedman, Jonathan T
+Barron, Sofien Bouaziz, Dan B Goldman, Ricardo Martin-
+Brualla, and Steven M Seitz. Hypernerf: A higher-
+dimensional representation for topologically varying neural
+radiance fields. SIGGRAPH Asia, 2021. 1, 2, 6, 7
+[76] Albert Pumarola, Enric Corona, Gerard Pons-Moll, and
+Francesc Moreno-Noguer. D-nerf: Neural radiance fields
+9670
+
+
+===== PAGE 12 =====
+
+for dynamic scenes. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, 2021.
+2
+[77] Gilles Puy, Alexandre Boulch, and Renaud Marlet. Flot:
+Scene flow on point clouds guided by optimal transport. In
+European Conference on Computer Vision, 2020. 1
+[78] Rene Ranftl, Vibhav Vineet, Qifeng Chen, and Vladlen
+Koltun. Dense monocular depth estimation in complex dy-
+namic scenes. In Proceedings of the IEEE Conference on
+Computer Vision and Pattern Recognition (CVPR), 2016. 2
+[79] Zhile Ren, Orazio Gallo, Deqing Sun, Ming-Hsuan Yang,
+Erik B Sudderth, and Jan Kautz. A fusion approach for
+multi-frame optical flow estimation. In 2019 IEEE Winter
+Conference on Applications of Computer Vision (WACV) ,
+2019. 2
+[80] Michael Rubinstein and Ce Liu. Towards longer long-range
+motion trajectories. In British Machine Vision Conference,
+2012. 2
+[81] Ethan Rublee, Vincent Rabaud, Kurt Konolige, and Gary R.
+Bradski. Orb: An efficient alternative to sift or surf. 2011
+International Conference on Computer Vision, 2011. 2
+[82] Chris Russell, Rui Yu, and Lourdes Agapito. Video pop-
+up: Monocular 3d reconstruction of dynamic scenes. In
+European conference on computer vision . Springer, 2014.
+2
+[83] P Sand. Long-range video motion estimation using point
+trajectories. PhD thesis, Ph. D. dissertation, Cambridge,
+MA, USA, 2006, adviser-Teller, Seth, 2006. 2
+[84] Peter Sand and Seth Teller. Particle video: Long-range mo-
+tion estimation using point trajectories. International jour-
+nal of computer vision, 2008. 2
+[85] Johannes Lutz Sch ¨onberger and Jan-Michael Frahm.
+Structure-from-motion revisited. In Conference on Com-
+puter Vision and Pattern Recognition (CVPR), 2016. 7
+[86] Johannes L Schonberger and Jan-Michael Frahm.
+Structure-from-motion revisited. In Proceedings of
+the IEEE conference on computer vision and pattern
+recognition, 2016. 5
+[87] Xiaoyu Shi, Zhaoyang Huang, Weikang Bian, Dasong Li,
+Manyuan Zhang, Ka Chun Cheung, Simon See, Hongwei
+Qin, Jifeng Dai, and Hongsheng Li. Videoflow: Exploiting
+temporal cues for multi-frame optical flow estimation. In
+ICCV, 2023. 2
+[88] Josef Sivic, Frederik Schaffalitzky, and Andrew Zisserman.
+Object level grouping for video shots.International Journal
+of Computer Vision, 2004. 2
+[89] Liangchen Song, Anpei Chen, Zhong Li, Zhang Chen, Lele
+Chen, Junsong Yuan, Yi Xu, and Andreas Geiger. Nerf-
+player: A streamable dynamic scene representation with
+decomposed neural radiance fields. IEEE Transactions on
+Visualization and Computer Graphics, 29(5), 2023. 2
+[90] Yunzhou Song, Jiahui Lei, Ziyun Wang, Lingjie Liu, and
+Kostas Daniilidis. Track everything everywhere fast and ro-
+bustly. In European Conference on Computer Vision, 2024.
+2
+[91] Colton Stearns, Adam Harley, Mikaela Uy, Florian Du-
+bost, Federico Tombari, Gordon Wetzstein, and Leonidas
+Guibas. Dynamic gaussian marbles for novel view synthe-
+sis of casual monocular videos. Siggraph Asia, 2024. 2,
+8
+[92] Timo Stich, Christian Linz, Georgia Albuquerque, and
+Marcus Magnor. View and time interpolation in image
+space. In Computer Graphics Forum. Wiley Online Library,
+2008. 2
+[93] Deqing Sun, Xiaodong Yang, Ming-Yu Liu, and Jan Kautz.
+Pwc-net: Cnns for optical flow using pyramid, warping, and
+cost volume. 2018 IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition, 2017. 2
+[94] Zachary Teed and Jia Deng. Raft: Recurrent all-pairs field
+transforms for optical flow. In Computer Vision–ECCV
+2020: 16th European Conference, Glasgow, UK, August
+23–28, 2020, Proceedings, Part II 16. Springer, 2020. 2
+[95] Zachary Teed and Jia Deng. Droid-slam: Deep visual slam
+for monocular, stereo, and rgb-d cameras.Advances in neu-
+ral information processing systems, 2021. 5
+[96] Zachary Teed and Jia Deng. Raft-3d: Scene flow using
+rigid-motion embeddings. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), 2021. 5
+[97] Chaoyang Wang, Ben Eckart, Simon Lucey, and Orazio
+Gallo. Neural trajectory fields for dynamic novel view syn-
+thesis. arXiv preprint arXiv:2105.05994, 2021. 2
+[98] Chaoyang Wang, Xueqian Li, Jhony Kaesemodel Pontes,
+and Simon Lucey. Neural prior for trajectory estimation.
+2022 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), 2022. 1
+[99] Heng Wang and Cordelia Schmid. Action recognition with
+improved trajectories. 2013 IEEE International Conference
+on Computer Vision, 2013. 2
+[100] Liao Wang, Jiakai Zhang, Xinhang Liu, Fuqiang Zhao,
+Yanshun Zhang, Yingliang Zhang, Minye Wu, Jingyi Yu,
+and Lan Xu. Fourier plenoctrees for dynamic radiance field
+rendering in real-time. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition ,
+2022. 2
+[101] Qianqian Wang, Yen-Yu Chang, Ruojin Cai, Zhengqi
+Li, Bharath Hariharan, Aleksander Holynski, and Noah
+Snavely. Tracking everything everywhere all at once. In
+International Conference on Computer Vision, 2023. 2, 4
+[102] Qianqian Wang, Yifei Zhang, Aleksander Holynski,
+Alexei A Efros, and Angjoo Kanazawa. Continuous 3d
+perception model with persistent state. In Proceedings of
+the Computer Vision and Pattern Recognition Conference ,
+2025. 2
+[103] Shuzhe Wang, Vincent Leroy, Yohann Cabon, Boris
+Chidlovskii, and Jerome Revaud. Dust3r: Geometric 3d
+vision made easy. In CVPR, 2024. 2
+[104] Shizun Wang, Xingyi Yang, Qiuhong Shen, Zhenxiang
+Jiang, and Xinchao Wang. Gflow: Recovering 4d world
+from monocular video. In Proceedings of the AAAI Confer-
+ence on Artificial Intelligence, 2025. 2
+[105] Zhou Wang, Alan C Bovik, Hamid R Sheikh, and Eero P
+Simoncelli. Image quality assessment: from error visibility
+to structural similarity. IEEE transactions on image pro-
+cessing, 2004. 5
+9671
+
+
+===== PAGE 13 =====
+
+[106] Zirui Wang, Shuda Li, Henry Howard-Jenkins, Vic-
+tor Adrian Prisacariu, and Min Chen. Flownet3d++: Ge-
+ometric losses for deep scene flow estimation. 2020 IEEE
+Winter Conference on Applications of Computer Vision
+(WACV), 2019. 1
+[107] Chung-Yi Weng, Brian Curless, Pratul P Srinivasan,
+Jonathan T Barron, and Ira Kemelmacher-Shlizerman. Hu-
+mannerf: Free-viewpoint rendering of moving people from
+monocular video. In Proceedings of the IEEE/CVF con-
+ference on computer vision and pattern Recognition, 2022.
+2
+[108] Guanjun Wu, Taoran Yi, Jiemin Fang, Lingxi Xie, Xi-
+aopeng Zhang, Wei Wei, Wenyu Liu, Qi Tian, and Xing-
+gang Wang. 4d gaussian splatting for real-time dynamic
+scene rendering. In CVPR, 2023. 1, 2
+[109] Wenqi Xian, Jia-Bin Huang, Johannes Kopf, and Changil
+Kim. Space-time neural irradiance fields for free-viewpoint
+video. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, 2021. 2
+[110] Yuxi Xiao, Qianqian Wang, Shangzhan Zhang, Nan Xue,
+Sida Peng, Yujun Shen, and Xiaowei Zhou. Spatialtracker:
+Tracking any 2d pixels in 3d space. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2024. 2, 6, 7
+[111] Yuxi Xiao, Jianyuan Wang, Nan Xue, Nikita Karaev, Yuri
+Makarov, Bingyi Kang, Xing Zhu, Hujun Bao, Yujun Shen,
+and Xiaowei Zhou. Spatialtrackerv2: 3d point tracking
+made easy. In Proceedings of the IEEE/CVF International
+Conference on Computer Vision, 2025. 8
+[112] Haofei Xu, Jing Zhang, Jianfei Cai, Hamid Rezatofighi, and
+Dacheng Tao. Gmflow: Learning optical flow via global
+matching. In Proceedings of the IEEE/CVF conference on
+computer vision and pattern recognition, 2022. 2
+[113] Zhen Xu, Zhengqin Li, Zhao Dong, Xiaowei Zhou, Richard
+Newcombe, and Zhaoyang Lv. 4dgt: Learning a 4d gaus-
+sian transformer using real-world monocular videos. arXiv
+preprint arXiv:2506.08015, 2025. 8
+[114] Gengshan Yang, Deqing Sun, V . Jampani, Daniel Vlasic,
+Forrester Cole, Huiwen Chang, Deva Ramanan, William T.
+Freeman, and Ce Liu. Lasr: Learning articulated shape
+reconstruction from a monocular video. 2021 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), 2021. 2
+[115] Gengshan Yang, Deqing Sun, Varun Jampani, Daniel Vla-
+sic, Forrester Cole, Ce Liu, and Deva Ramanan. Viser:
+Video-specific surface embeddings for articulated 3d shape
+reconstruction. In Advances in Neural Information Process-
+ing Systems. Curran Associates, Inc., 2021.
+[116] Gengshan Yang, Minh V o, Natalia Neverova, Deva Ra-
+manan, Andrea Vedaldi, and Hanbyul Joo. Banmo: Build-
+ing animatable 3d neural models from many casual videos.
+2022 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), 2021. 2
+[117] Jinyu Yang, Mingqi Gao, Zhe Li, Shang Gao, Fangjing
+Wang, and Feng Zheng. Track anything: Segment anything
+meets videos. arXiv preprint arXiv:2304.11968, 2023. 4
+[118] Lihe Yang, Bingyi Kang, Zilong Huang, Xiaogang Xu, Ji-
+ashi Feng, and Hengshuang Zhao. Depth anything: Un-
+leashing the power of large-scale unlabeled data. In Pro-
+ceedings of the IEEE/CVF conference on computer vision
+and pattern recognition, 2024. 3, 4, 6, 7, 8
+[119] Ziyi Yang, Xinyu Gao, Wen Zhou, Shaohui Jiao, Yuqing
+Zhang, and Xiaogang Jin. Deformable 3d gaussians for
+high-fidelity monocular dynamic scene reconstruction. In
+Proceedings of the IEEE/CVF conference on computer vi-
+sion and pattern recognition, 2024. 1, 2, 6, 7
+[120] Zeyu Yang, Hongye Yang, Zijie Pan, Xiatian Zhu, and Li
+Zhang. Real-time photorealistic dynamic scene representa-
+tion and rendering with 4d gaussian splatting. ICLR, 2024.
+2
+[121] Vickie Ye, Ruilong Li, Justin Kerr, Matias Turkulainen,
+Brent Yi, Zhuoyang Pan, Otto Seiskari, Jianbo Ye, Jeffrey
+Hu, Matthew Tancik, et al. gsplat: An open-source library
+for gaussian splatting. Journal of Machine Learning Re-
+search, 26(34), 2025. 5
+[122] Jae Shin Yoon, Kihwan Kim, Orazio Gallo, Hyun Soo Park,
+and Jan Kautz. Novel view synthesis of dynamic scenes
+with globally coherent depths from a monocular camera.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, 2020. 2, 8
+[123] Junyi Zhang, Charles Herrmann, Junhwa Hur, Varun Jam-
+pani, Trevor Darrell, Forrester Cole, Deqing Sun, and
+Ming-Hsuan Yang. Monst3r: A simple approach for esti-
+mating geometry in the presence of motion. arXiv preprint
+arxiv:2410.03825, 2024. 2
+[124] Zhoutong Zhang, Forrester Cole, Richard Tucker,
+William T Freeman, and Tali Dekel. Consistent depth of
+moving objects in video. ACM Transactions on Graphics
+(TOG), 40(4), 2021. 2
+[125] Zhoutong Zhang, Forrester Cole, Zhengqi Li, Michael Ru-
+binstein, Noah Snavely, and William T Freeman. Structure
+and motion from casual videos. In European Conference
+on Computer Vision. Springer, 2022. 2
+[126] Yang Zheng, Adam W Harley, Bokui Shen, Gordon Wet-
+zstein, and Leonidas J Guibas. Pointodyssey: A large-scale
+synthetic dataset for long-term point tracking. In Proceed-
+ings of the IEEE/CVF International Conference on Com-
+puter Vision, 2023. 2
+[127] Michael Zollh ¨ofer, Matthias Nießner, Shahram Izadi,
+Christoph Rhemann, Christopher Zach, Matthew Fisher,
+Chenglei Wu, Andrew William Fitzgibbon, Charles T.
+Loop, Christian Theobalt, and Marc Stamminger. Real-
+time non-rigid reconstruction using an rgb-d camera. ACM
+Transactions on Graphics (TOG), 33, 2014. 2
+9672

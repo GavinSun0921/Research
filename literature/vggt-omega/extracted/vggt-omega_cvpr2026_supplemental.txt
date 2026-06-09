@@ -1,0 +1,309 @@
+
+
+===== PAGE 1 =====
+
+VGGT-Ω
+Supplementary Material
+In this Supplement, we provide the following:
+• Additional implementation details, including training
+configurations, pair construction, the VLM prompt, and
+annotation filtering criteria in Sec. A.
+• Additional discussion in Sec. B.
+• Limitations in Sec. C.
+A. Additional Details
+A.1. Training and Architecture
+We set the loss weights toλ cam = 5.0,λ depth = 1.0,
+λpoint = 0.5, andλ match = 0.1to supervise the model. For
+each scene, following [1, 2], we normalize the ground truth
+to a unit space. Concretely, we first transform all quanti-
+ties into the coordinate frame of the first camera and com-
+pute the average distance of all 3D points to the origin, then
+scale the depth maps and translation vectors by this value.
+As in [1], this normalization is applied only to the ground
+truth and not to the predictions. To stabilize training, we
+apply gradient-norm clipping with a threshold of1.0and
+use QKNorm inside the attention layers. At each iteration,
+we randomly sample the number of input frames from the
+range[1,24]and correspondingly set the batch size to satu-
+rate GPU memory. Each frame is independently masked by
+a rectangle whose height and width are uniformly sampled
+from[32,128]pixels, with a probability of0.05. Pixels in-
+side the masked region are set to black, and the correspond-
+ing depth values are marked as invalid. For color jittering,
+we use PyTorch’s implementation with brightness0.5, con-
+trast0.5, saturation0.5, and hue0.1. During self-supervised
+training, the weights of the teacher model are updated us-
+ing exponential moving average with decayθ= 0.999.
+Our camera head follows the implementation in [1], using
+a ReLU activation for the focal length and no activation for
+the quaternion and translation parameters.
+A.2. Constructing Positive and Negative Pairs
+Given per-pixel 3D points obtained by unprojecting the
+depth maps, we first sample valid pixels in the query frame
+and assign each sampled pixel to a query patch. Using
+the known camera intrinsics and extrinsics, we then project
+the corresponding 3D points into all other frames and re-
+tain only those projections that (i) fall inside the image and
+(ii) are depth-consistent with the target-frame depth maps
+(within a small relative tolerance of1%and excluding a nar-
+row image boundary of 4 pixels).
+For each target frame, we count how many 3D points
+from each query patch land in each target patch. This yields,
+for every query patch, a soft correspondence map over target
+patches in the form of projection overlap ratios. We select
+query patches that have sufficient valid projections across
+views and randomly sample up to a fixed number of them,
+with sampling probabilities proportional to their total num-
+ber of correspondences. For each selected query patch, all
+target patches with>10% overlap are used to form positive
+token pairs.
+Because some sequences are dynamic, failing the
+positive-pair criteria does not automatically define a valid
+negative. Instead, we construct negative pairs by randomly
+sampling patches as query and target candidates, and then
+enforcing two constraints: (i) a geometric constraint, requir-
+ing the candidate target patch center to lie sufficiently far
+from the epipolar line induced by the query patch (i.e., to
+have a large epipolar/Sampson distance), and (ii) an appear-
+ance constraint, requiring a sufficiently largeℓ2 distance be-
+tween the mean RGB values of the two patches. Patches that
+satisfy both constraints are treated as negatives. We then
+subsample these negatives to obtain a balanced set of pos-
+itive and negative patch pairs for supervising the matching
+loss on the last-layer tokens.
+A.3. VLM Prompt
+We use a VLM to discard videos not suitable for multi-view
+geometry. We prompt the VLM as follows:
+"You are an expert in computer vision,
+photogrammetry, and Multi-View Geometry (MVG)."
+"Analyze the video clip to determine if it is
+suitable for high-quality 3D reconstruction."
+"You must categorize the video and extract scene
+metadata based on the strict criteria below."
+STEP 1: CHECK FOR HARD REJECTION FACTORS
+‘‘Assess the following. If ANY are present, the
+Classification is ‘REJECT HARD’’’:
+1. Discontinuities & Editing: Does the video
+contain cuts, dissolves, wipes, fades, or
+montage editing? (Must be a single continuous
+shot).
+2. Non-Physical/2D Content: Is this a screen
+recording, a slideshow of static images,
+animation, or a cartoon? (Must be real-world
+footage).
+3. Extreme Visual Failure: Severe motion blur
+(edges lost), severe rolling shutter
+(wobble/jello effect), or
+corruption/glitching.
+4. Major Obstructions: Are there heavy overlays
+(large text/UI), watermarks, or physical
+obstructions like a finger covering the lens?
+5. Non-Pinhole Projections: Is the footage 360 ◦
+equirectangular or heavily distorted fisheye
+without calibration?
+STEP 2: CHECK FOR GEOMETRIC & TEXTURAL
+
+===== PAGE 2 =====
+
+SUITABILITY
+"If the video passes Step 1, assess for
+reconstruction quality. If ANY are present, the
+Classification is ‘REJECT SOFT’:"
+1. Insufficient Parallax: Is the camera
+stationary? Does it only rotate (pan/tilt) or
+zoom without physical translation?
+(Translation is required for depth).
+2. Texture Issues: Does the scene lack
+non-repetitive texture? (e.g., blank white
+walls, clear blue sky only, dark shadows, or
+highly repetitive patterns like grid tiles).
+3. Specularities & Transparencies: Are the
+dominant features reflective (mirrors, water,
+glass) or transparent? (These create ‘ghost’
+geometry).
+4. Focus & DOF Issues: Is there severe focus
+hunting (pulsing), or is the depth-of-field so
+shallow that the background is entirely
+blurred (bokeh)?
+5. Dynamic Dominance: Is the frame dominated
+(>90%) by a moving subject (e.g., a close-up
+talking head) while the static background is
+visible but minimal?
+STEP 3: EXTRACT METADATA
+"Determine the scene dynamics:"
+1. Dynamic: Moving objects are present (people
+walking, cars moving, wind blowing trees
+heavily).
+2. Static: The scene is rigid; only the camera
+is moving.
+OUTPUT INSTRUCTIONS:
+"Return a JSON object strictly following this
+schema. Do not output markdown formatting or
+explanations outside the JSON."
+{
+"classification":
+"ACCEPT" | "REJECT_HARD" | "REJECT_SOFT",
+"reason": "Brief descriptions of the primary
+flaw or ’Good candidate’",
+"scene_dynamics": "Static" | "Dynamic"
+}
+"Label Definitions:"
+REJECT HARD: Unusable due to editing, synthetic
+content, severe artifacts, or obstructions.
+REJECT SOFT: Technically usable but risks failure
+due to rotation-only, reflections, lack of
+texture, or focus issues.
+ACCEPT: High-quality candidate. Single shot,
+clear translation/parallax, good texture, rigid
+geometry.
+A.4. Annotation Filtering Criteria
+To train the ensemble classifier (XGBoost, Random Forest,
+and CatBoost) described in Section 3.5.2, we extract several
+geometric features from each reconstruction. These fea-
+tures are designed to detect common failure modes such as
+collinear motion degeneracies, inconsistent scale, and noisy
+camera trajectories. Below we provide the definitions for
+the important features implemented in our pipeline.
+Trajectory SmoothnessWe quantify the smoothness of
+the estimated camera trajectory using the acceleration of the
+translation vectorst. The smoothness scoreS trans is calcu-
+lated as the mean squared magnitude of the acceleration:
+Strans = 1
+N−2
+N−2X
+i=1
+∥ti+1 −2t i +t i−1∥2 (1)
+We compute a similar metricSrot for rotations using the sec-
+ond order difference of the rotation vectors. High values
+inS trans orS rot indicate jittery trajectories, often associated
+with poor SfM convergence.
+Parallax Angle Analysis.To ensure sufficient baseline for
+multi-view stereo, we analyze the parallax angles of the
+reconstructed sparse point cloud. For a subset of sparse
+pointsP, we identify the set of camerasC p visible to point
+p∈ P. We compute the maximum angle subtended by any
+pair of camerasc j, ck ∈ Cp at pointp. The final feature
+is the median of these maximum angles across all sampled
+points. Low median parallax indicates degenerate rotation-
+only motion or extreme distance.
+Point Cloud PCA Shape (Linearity & Planarity).To de-
+tect geometric degeneracies such as “fly-by” straight-line
+reconstructions (which result in cylindrical ambiguity), we
+perform Principal Component Analysis (PCA) on the nor-
+malized point cloud coordinates. Letv 1 ≥v 2 ≥v 3 be the
+eigenvalues of the point cloud covariance matrix. We define
+Linearityas(v 1 −v 2)/v1,Planarityas(v 2 −v 3)/v1, and
+Scatteringasv 3/v1. Reconstructions with excessively high
+linearity are flagged as linear degeneracies and are typically
+discarded by the classifier.
+Depth Map Completeness.This metric evaluates the den-
+sity of the dense reconstruction stage. For each frame, we
+calculate the percentage of pixels containing valid, finite
+depth values relative to the total image resolution. The final
+feature is the average completeness across all frames. Ex-
+tremely low values typically indicate failure in the Multi-
+View Stereo stage, often caused by textureless surfaces,
+high specularities, or bad cameras.
+Point Cloud Noise Level.We estimate the signal-to-noise
+ratio using statistical outlier detection. For every point,
+we compute the average distance to its nearest neighbors.
+Points are classified as noise if this distance exceeds the
+global average by more than two standard deviations. The
+feature is the percentage of points classified as noise, which
+allows us to detect reconstructions plagued by floating arti-
+facts and outliers.
+Please note that this pipeline can only provide depth val-
+ues for rigid pixels, and hence the metrics above have as-
+sumed that dynamic pixels are already masked out. We as-
+sume the model can learn to estimate depth for dynamic
+pixels from synthetic data.
+
+===== PAGE 3 =====
+
+B. Discussions
+Prioritizing simplicity. Several architectural modifications
+could further improve the performance. For example, the
+camera head in VGGT [1] employs iterative refinement,
+whereas our model predicts camera parameters in a sin-
+gle pass. Adopting a similar refinement strategy could
+yield an additional 2%–3% gain in AUC@3 ◦ across mul-
+tiple datasets. However, we deliberately forgo this direction
+to maintain the simplicity of our overall framework. The
+dense prediction head could also be enhanced by injecting
+raw RGB values into the feature tokens. More broadly, there
+remains considerable room to optimize the design of task-
+specific heads. In this work, we prioritize the quality of the
+representations learned by the shared feature backbone (ag-
+gregator) over maximizing performance through highly spe-
+cialized prediction heads. This choice is motivated by our
+observation that once the backbone is well trained, the pre-
+diction heads require only 5–10K iterations of fine-tuning.
+Auxiliary Inputs. Theoretically, incorporating auxiliary
+inputs, such as temporal order, camera parameters, depth
+maps, or scale factors, can further enhance performance.
+However, we empirically observe that introducing these
+priors during pretraining, even when randomly applied or
+masked across training iterations, is often detrimental to
+general representation learning. Conversely, our prelimi-
+nary experiments indicate that providing conditional aux-
+iliary inputs exclusively during the fine-tuning phase is
+highly effective, improving task-specific performance with-
+out compromising the integrity of the learned representa-
+tions. While a comprehensive exploration is beyond the
+scope of this paper, we believe this represents a promising
+direction for future research.
+C. Limitations
+Data ambiguities. Inconsistencies in ground-truth depth
+annotations across different datasets can lead to confus-
+ing model behaviors. For instance, in synthetic datasets
+such as Aria Synthetic Environments and HyperSim, out-
+door scenes are often rendered as 2D textures applied to
+windows, meaning the GT depth corresponds to the win-
+dow surface itself. Conversely, in other datasets, depth val-
+ues correctly represent the actual physical objects visible
+through windows. As a result, the network struggles to
+reliably resolve window regions, oscillating between erro-
+neously projecting distant background elements (e.g., build-
+ings or foliage) onto the plane of the window, and correctly
+estimating their true depth. Similar phenomena also fre-
+quently occur with porous or thin-structured objects, such
+as slatted railings, chain-link fences, and wire meshes. In
+these cases, datasets inconsistently behave between treating
+the structure as a solid planar surface (often using alpha-
+masked textures in synthetic data) and capturing the dis-
+jointed depth of the background visible through its gaps.
+Annotation pipeline. With decent engineering designs, our
+data annotation pipeline can effectively estimate camera pa-
+rameters and depth values for rigid objects. However, like
+other methods relying on multi-view consistency, it can-
+not provide accurate depth for dynamic regions in theory.
+Consequently, our model must learn dynamic priors from
+synthetic data, which is comparatively orders of magnitude
+smaller than the rest of the training set.
+Masked sensitive content. Due to privacy and licensing
+constraints, portions of the training data, such as human
+faces and trademarks, are masked or blurred. As a result,
+the model may produce unexpected artifacts or unstable pre-
+dictions in these regions, occasionally leading to visually
+distorted or qualitatively unappealing outputs.
+Dense prediction heads. As discussed in the paper, we
+replaced the high-resolution convolutional layers with an
+MLP and pixel shuffle operators. Quantitatively, this de-
+sign maintains the same performance. Qualitatively, it per-
+forms equally well in high-confidence areas; however, in
+highly uncertain regions (with very low confidence scores),
+the model tends to predict blocky structures or piecewise
+constant regions. By default, these uncertain areas should
+be naturally filtered out via confidence scores, following
+standard practice [1, 2]. At the same time, once the model
+backbone is well-trained, people can easily fine-tune a high-
+resolution convolutional head (e.g., DPT) in just 2-3 hours.
+References
+[1] Jianyuan Wang, Minghao Chen, Nikita Karaev, Andrea
+Vedaldi, Christian Rupprecht, and David Novotny. VGGT:
+Visual geometry grounded transformer. InProceedings of the
+IEEE Conference on Computer Vision and Pattern Recogni-
+tion (CVPR), 2025. 1, 3
+[2] Shuzhe Wang, Vincent Leroy, Yohann Cabon, Boris
+Chidlovskii, and Jerome Revaud. DUSt3R: Geometric 3D vi-
+sion made easy. InProc. CVPR, 2024. 1, 3

@@ -1,0 +1,4 @@
+interface:
+  display_name: "4D Literature Survey Loop"
+  short_description: "Deep-read and track dynamic 4D reconstruction papers"
+  default_prompt: "Use $4d-literature-survey-loop to deeply review this paper and assess its relevance to my track-driven dynamic 4D Gaussian reconstruction research."
